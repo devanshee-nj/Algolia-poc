@@ -1,0 +1,19 @@
+{
+  "name": "algolia-poc",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "next dev -p 3005",
+    "build": "next build",
+    "start": "next start",
+    "index": "node scripts/index-plp.mjs"
+  },
+  "dependencies": {
+    "algoliasearch": "^5.60.0",
+    "dotenv": "^16.6.1",
+    "next": "^15.5.28",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-instantsearch": "^7.52.0"
+  },
+  "private": true
+}
