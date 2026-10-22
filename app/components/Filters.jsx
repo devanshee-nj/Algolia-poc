@@ -1,14 +1,21 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   DynamicWidgets,
   useClearRefinements,
   useCurrentRefinements,
-  useNumericMenu,
+  useHierarchicalMenu,
+  useRange,
   useRefinementList,
 } from 'react-instantsearch';
-import { CARAT_PRESETS, METAL_SWATCHES, PRICE_BUCKETS, REFINEMENT_FILTERS } from '@/lib/plp-config';
+import {
+  ATTRIBUTE_LABELS,
+  CATEGORY_ATTRIBUTES,
+  METAL_SWATCHES,
+  RANGE_FILTERS,
+  REFINEMENT_FILTERS,
+} from '@/lib/plp-config';
 
 function Panel({ title, activeCount = 0, children }) {
   const [open, setOpen] = useState(true);
@@ -26,15 +33,44 @@ function Panel({ title, activeCount = 0, children }) {
   );
 }
 
+function CategoryList({ items, refine, depth = 0 }) {
+  return (
+    <ul className={`option-list ${depth ? 'nested' : ''}`}>
+      {items.map((item) => (
+        <li key={item.value}>
+          <button
+            type="button"
+            className={`category-link ${item.isRefined ? 'is-active' : ''}`}
+            onClick={() => refine(item.value)}
+          >
+            <span className="option-label">{item.label}</span>
+            <span className="option-count">{item.count}</span>
+          </button>
+          {item.data && <CategoryList items={item.data} refine={refine} depth={depth + 1} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function CategoryPanel() {
+  const { items, refine } = useHierarchicalMenu({ attributes: CATEGORY_ATTRIBUTES, limit: 20, sortBy: ['count:desc'] });
+  if (!items.length) return null;
+  return (
+    <Panel title="Category" activeCount={items.some((i) => i.isRefined) ? 1 : 0}>
+      <CategoryList items={items} refine={refine} />
+    </Panel>
+  );
+}
+
 // No sortBy: value order comes from the index's facetOrdering (dynamic facets)
-function RefinementPanel({ attribute, title, swatch }) {
+function RefinementPanel({ attribute, title, swatch, labels = {} }) {
   const { items, refine, canToggleShowMore, isShowingMore, toggleShowMore } = useRefinementList({
     attribute,
     limit: 6,
     showMore: true,
     showMoreLimit: 30,
   });
-  // Hide facets that have no values in the current results (e.g. empty shape data)
   if (!items.length) return null;
 
   return (
@@ -45,7 +81,7 @@ function RefinementPanel({ attribute, title, swatch }) {
             <label className="option">
               <input type="checkbox" checked={item.isRefined} onChange={() => refine(item.value)} />
               {swatch && <span className="swatch" style={{ background: METAL_SWATCHES[item.label] ?? '#ccc' }} />}
-              <span className="option-label">{item.label}</span>
+              <span className="option-label">{labels[item.label] ?? item.label}</span>
               <span className="option-count">{item.count}</span>
             </label>
           </li>
@@ -60,52 +96,56 @@ function RefinementPanel({ attribute, title, swatch }) {
   );
 }
 
-function PricePanel() {
-  const { items, refine } = useNumericMenu({ attribute: 'salePrice', items: PRICE_BUCKETS });
-  const active = items.find((i) => i.isRefined && i.label !== 'All');
+function RangePanel({ attribute, title, prefix = '', suffix = '', step }) {
+  const { start, range, canRefine, refine } = useRange({ attribute });
+  const [min, max] = [Number.isFinite(start[0]) ? start[0] : '', Number.isFinite(start[1]) ? start[1] : ''];
+  const [values, setValues] = useState({ min, max });
+  useEffect(() => setValues({ min, max }), [min, max]);
+  if (!canRefine) return null;
+
+  const apply = (e) => {
+    e.preventDefault();
+    refine([values.min === '' ? undefined : Number(values.min), values.max === '' ? undefined : Number(values.max)]);
+  };
+
   return (
-    <Panel title="Price" activeCount={active ? 1 : 0}>
-      <ul className="option-list">
-        {items.map((item) => (
-          <li key={item.label}>
-            <label className="option">
-              <input type="radio" name="price" checked={item.isRefined} onChange={() => refine(item.value)} />
-              <span className="option-label">{item.label}</span>
-            </label>
-          </li>
+    <Panel title={title} activeCount={min !== '' || max !== '' ? 1 : 0}>
+      <form className="range-form" onSubmit={apply}>
+        {['min', 'max'].map((key) => (
+          <label key={key} className="range-input">
+            {prefix && <span>{prefix}</span>}
+            <input
+              type="number"
+              step={step}
+              min={range.min}
+              max={range.max}
+              placeholder={String(key === 'min' ? range.min : range.max)}
+              value={values[key]}
+              onChange={(e) => setValues({ ...values, [key]: e.target.value })}
+              aria-label={`${title} ${key}`}
+            />
+            {suffix && <span>{suffix}</span>}
+          </label>
         ))}
-      </ul>
+        <button type="submit" className="range-apply">Go</button>
+      </form>
     </Panel>
   );
 }
 
-// Carat is a range per product (caratMin..caratMax), so it is applied as an overlap filter
-// through <Configure filters> in the page rather than a standard widget.
-function CaratPanel({ carat, onChange }) {
-  return (
-    <Panel title="Carat" activeCount={carat ? 1 : 0}>
-      <ul className="option-list">
-        {CARAT_PRESETS.map((preset) => (
-          <li key={preset.label}>
-            <label className="option">
-              <input
-                type="checkbox"
-                checked={carat?.label === preset.label}
-                onChange={() => onChange(carat?.label === preset.label ? null : preset)}
-              />
-              <span className="option-label">{preset.label}</span>
-            </label>
-          </li>
-        ))}
-      </ul>
-    </Panel>
-  );
+function chipLabel(attribute, refinement) {
+  const name = ATTRIBUTE_LABELS[attribute] ?? attribute;
+  if (refinement.type === 'numeric') return `${name} ${refinement.operator} ${refinement.value}`;
+  if (refinement.type === 'hierarchical') return refinement.label.split(' > ').pop();
+  return refinement.label === 'Female' ? 'Women' : refinement.label === 'Male' ? 'Men' : refinement.label;
 }
 
-function ActiveFilters({ carat, onClearCarat }) {
+function ActiveFilters() {
   const { items, refine } = useCurrentRefinements();
   const { refine: clearAll, canRefine } = useClearRefinements();
-  const chips = items.flatMap((item) => item.refinements.map((r) => ({ ...r, key: `${item.attribute}-${r.label}` })));
+  const chips = items.flatMap((item) =>
+    item.refinements.map((r) => ({ ...r, key: `${item.attribute}-${r.label}-${r.operator ?? ''}`, text: chipLabel(item.attribute, r) }))
+  );
 
   return (
     <>
@@ -113,49 +153,39 @@ function ActiveFilters({ carat, onClearCarat }) {
         <h2>
           <span className="filters-icon" aria-hidden>⚟</span> Filters
         </h2>
-        {(canRefine || carat) && (
-          <button
-            type="button"
-            className="clear-all"
-            onClick={() => {
-              clearAll();
-              onClearCarat();
-            }}
-          >
+        {canRefine && (
+          <button type="button" className="clear-all" onClick={clearAll}>
             Clear all
           </button>
         )}
       </div>
-      {(chips.length > 0 || carat) && (
+      {chips.length > 0 && (
         <div className="chips">
           {chips.map((chip) => (
             <button type="button" key={chip.key} className="chip" onClick={() => refine(chip)}>
-              {chip.attribute === 'salePrice' ? `Price ${chip.operator} ${chip.label}` : chip.label} <span aria-hidden>×</span>
+              {chip.text} <span aria-hidden>×</span>
             </button>
           ))}
-          {carat && (
-            <button type="button" className="chip" onClick={onClearCarat}>
-              {carat.label} <span aria-hidden>×</span>
-            </button>
-          )}
         </div>
       )}
     </>
   );
 }
 
-export default function Filters({ carat, onCaratChange }) {
+export default function Filters() {
   return (
     <aside className="filters">
-      <ActiveFilters carat={carat} onClearCarat={() => onCaratChange(null)} />
-      {/* Algolia decides which of these render and in what order (index settings / rules) */}
+      <ActiveFilters />
+      <CategoryPanel />
+      {/* Algolia decides which of these render and in what order (index settings / category rules) */}
       <DynamicWidgets facets={['*']}>
         {REFINEMENT_FILTERS.map((f) => (
           <RefinementPanel key={f.attribute} {...f} />
         ))}
       </DynamicWidgets>
-      <CaratPanel carat={carat} onChange={onCaratChange} />
-      <PricePanel />
+      {RANGE_FILTERS.map((f) => (
+        <RangePanel key={f.attribute} {...f} />
+      ))}
     </aside>
   );
 }
