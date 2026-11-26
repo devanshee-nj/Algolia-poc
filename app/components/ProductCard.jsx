@@ -1,28 +1,51 @@
 'use client';
 
 import { useState } from 'react';
-import { Highlight } from 'react-instantsearch';
-import { METAL_SWATCHES, formatPrice } from '@/lib/plp-config';
+import { Highlight, useInstantSearch } from 'react-instantsearch';
+import { formatPrice, productUrl } from '@/lib/plp-config';
 
-// One card per design; `hit` is the variant Algolia picked to represent it
+const round = (n) => Number(n.toFixed(2));
+
+// "0.20–2.50 ct", "1 ct", "3–5 mm"
+function sizeRange(hit) {
+  const [min, max, unit] =
+    hit.sizeUnit === 'mm' ? [hit.stoneMmMin, hit.stoneMmMax, 'mm'] : [hit.caratMin, hit.caratMax, 'ct'];
+  if (min == null && max == null) return null;
+  if (min == null || max == null || min === max) return `${round(min ?? max)} ${unit}`;
+  return `${round(min)}–${round(max)} ${unit}`;
+}
+
+// One card per product
 export default function ProductCard({ hit }) {
   const [hovered, setHovered] = useState(false);
+  const [previewColour, setPreviewColour] = useState(null);
   const [liked, setLiked] = useState(false);
-  const hoverImage = hit.additional_images?.[0];
-  const image = hovered && hoverImage ? hoverImage : hit.image;
-  const specLine = [
-    hit.carat && `${hit.caratApprox ? '~' : ''}${hit.carat} ct`,
-    hit.shape?.join(' & '),
-    hit.stoneType,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const { indexUiState } = useInstantSearch();
+
+  const swatches = hit.metalSwatches ?? [];
+  const selectedColours = indexUiState.refinementList?.metalColours ?? [];
+  // Colour shown: the swatch being previewed, else the first metal colour filtered on, else the default image
+  const activeColour = previewColour ?? swatches.find((s) => selectedColours.includes(s.colour) && s.image)?.colour;
+  const colourImage = swatches.find((s) => s.colour === activeColour)?.image;
+  const hoverImage = hit.images?.[1];
+  const image = colourImage ?? (hovered && hoverImage ? hoverImage : hit.image);
+
+  const url = productUrl(hit);
+  const onOffer = hit.offPct > 0;
+  const specLine = [sizeRange(hit), hit.shapes?.[0], hit.stoneTypes?.[0]].filter(Boolean).join(' · ');
 
   return (
     <article className="card">
-      <a className="card-media" href={hit.url} target="_blank" rel="noreferrer" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
-        {hit.onSale && <span className="badge">Sale −{hit.discountPercent}%</span>}
-        {image && <img src={image} alt={hit.title} loading="lazy" />}
+      <a
+        className="card-media"
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+      >
+        {onOffer && hit.badges?.[0] && <span className="badge">{hit.badges[0]}</span>}
+        {image ? <img src={image} alt={hit.name} loading="lazy" /> : <span className="card-placeholder">No image</span>}
       </a>
       <button
         type="button"
@@ -37,23 +60,29 @@ export default function ProductCard({ hit }) {
 
       <div className="card-info">
         <div>
-          <a className="card-name" href={hit.url} target="_blank" rel="noreferrer">
-            <Highlight attribute="title" hit={hit} />
+          <a className="card-name" href={url} target="_blank" rel="noreferrer">
+            <Highlight attribute="name" hit={hit} />
           </a>
           {specLine && <p className="card-spec">{specLine}</p>}
         </div>
         <div className="card-price">
-          From <strong>{formatPrice(hit.fromPrice, hit.currency)}</strong>
+          From <strong>{formatPrice(hit.priceFrom)}</strong>
+          {hit.priceWas > hit.priceFrom && <s className="card-list-price">{formatPrice(hit.priceWas)}</s>}
         </div>
       </div>
 
-      {hit.metalColours?.length > 0 && (
-        <ul className="card-swatches">
-          {hit.metalColours.map((colour) => (
-            <li key={colour} title={colour}>
-              <span
-                className={`swatch ${hit.metalColour?.includes(colour) ? 'is-current' : ''}`}
-                style={{ background: METAL_SWATCHES[colour] ?? '#ccc' }}
+      {swatches.length > 0 && (
+        <ul className="card-swatches" onMouseLeave={() => setPreviewColour(null)}>
+          {swatches.map((s) => (
+            <li key={s.colour}>
+              <button
+                type="button"
+                className={`swatch swatch-button ${s.colour === activeColour ? 'is-current' : ''}`}
+                style={{ background: s.swatch }}
+                title={s.colour}
+                aria-label={`Show in ${s.colour}`}
+                onMouseEnter={() => s.image && setPreviewColour(s.colour)}
+                onFocus={() => s.image && setPreviewColour(s.colour)}
               />
             </li>
           ))}

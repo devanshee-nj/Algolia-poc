@@ -14,7 +14,7 @@ import {
 } from 'react-instantsearch';
 import Filters from './components/Filters';
 import ProductCard from './components/ProductCard';
-import { INDEX_NAME, SORT_OPTIONS, VARIANT_ATTRIBUTE, categoryContext } from '@/lib/plp-config';
+import { BASE_FILTERS, INDEX_NAME, SORT_OPTIONS } from '@/lib/plp-config';
 import { parseQuery } from '@/lib/query-parser';
 
 const searchClient = algoliasearch(
@@ -22,40 +22,22 @@ const searchClient = algoliasearch(
   process.env.NEXT_PUBLIC_ALGOLIA_SEARCH_API_KEY
 );
 
-// Labels for the natural-language rules on the index (see scripts/setup-feed-index.mjs)
-const RULE_LABELS = {
-  'nlp-facet-shapes': 'shape',
-  'nlp-facet-stoneTypes': 'stone',
-  'nlp-facet-metalColours': 'metal colour',
-  'nlp-facet-metalKarats': 'karat',
-  'nlp-facet-category': 'category',
-};
-const ruleLabel = (id) =>
-  RULE_LABELS[id] ?? (id.startsWith('nlp-phrase-') ? `"${id.replace('nlp-phrase-', '').replace(/-/g, ' ')}"` : null);
-
-// Per-search params that depend on what the shopper has selected
+// One card per product. Unpriced products are left out.
 function SearchConfig() {
-  const { indexUiState } = useInstantSearch();
-  const category = indexUiState.hierarchicalMenu?.['categories_hierarchical.lvl0']?.[0];
-
-  // Show the variant matching the selected filters on each design card
-  const optionalFilters = Object.entries(indexUiState.refinementList ?? {}).flatMap(([attribute, values]) =>
-    VARIANT_ATTRIBUTE[attribute] ? values.map((v) => `${VARIANT_ATTRIBUTE[attribute]}:${v}`) : []
-  );
-
-  return (
-    <Configure
-      hitsPerPage={24}
-      facetingAfterDistinct
-      getRankingInfo
-      optionalFilters={optionalFilters}
-      // Dynamic facets per category (rules on the index)
-      ruleContexts={category ? [categoryContext(category)] : []}
-    />
-  );
+  return <Configure hitsPerPage={24} filters={BASE_FILTERS} />;
 }
 
-// Plain typing searches as you type; on Enter, price/carat phrases become filters
+// Adds the values understood from a search to the ones already selected
+function mergeRefinements(current = {}, parsed) {
+  const merged = { ...current };
+  for (const [attribute, values] of Object.entries(parsed)) {
+    merged[attribute] = [...new Set([...(merged[attribute] ?? []), ...values])];
+  }
+  return merged;
+}
+
+// Plain typing searches as you type; on Enter, stone / shape / metal / karat / price / carat
+// words become filters (lib/query-parser.js)
 function SmartSearchBox() {
   const { query, refine } = useSearchBox();
   const { setIndexUiState } = useInstantSearch();
@@ -73,6 +55,7 @@ function SmartSearchBox() {
       query: parsed.query,
       page: 1,
       range: { ...state.range, ...parsed.range },
+      refinementList: mergeRefinements(state.refinementList, parsed.refinementList),
     }));
   };
 
@@ -90,23 +73,17 @@ function SmartSearchBox() {
         }}
         aria-label="Search jewellery"
       />
-      {understood.length > 0 && <p className="search-hint">Applied as filters: {understood.join(', ')}</p>}
+      {understood.length > 0 && <p className="search-hint">Understood from your search: {understood.join(', ')}</p>}
     </form>
   );
 }
 
 function ResultSummary() {
   const { nbHits, processingTimeMS } = useStats();
-  const { results } = useInstantSearch();
-  const detected = [...new Set((results?.appliedRules ?? []).map((r) => ruleLabel(r.objectID)).filter(Boolean))];
-
   return (
-    <div>
-      <p className="result-count">
-        {nbHits.toLocaleString('en-GB')} designs found <span className="muted">({processingTimeMS} ms)</span>
-      </p>
-      {detected.length > 0 && <p className="search-hint">Understood from your search: {detected.join(', ')}</p>}
-    </div>
+    <p className="result-count">
+      {nbHits.toLocaleString('en-GB')} products found <span className="muted">({processingTimeMS} ms)</span>
+    </p>
   );
 }
 
@@ -121,7 +98,7 @@ export default function PlpPage() {
           <SmartSearchBox />
           <div className="results-toolbar">
             <ResultSummary />
-            <SortBy items={SORT_OPTIONS} classNames={{ select: 'sort-select' }} />
+            {SORT_OPTIONS.length > 1 && <SortBy items={SORT_OPTIONS} classNames={{ select: 'sort-select' }} />}
           </div>
           <Hits hitComponent={ProductCard} classNames={{ list: 'grid', item: 'grid-item' }} />
           <Pagination classNames={{ root: 'pagination', list: 'pagination-list', selectedItem: 'is-selected', disabledItem: 'is-disabled' }} />

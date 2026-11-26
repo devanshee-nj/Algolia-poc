@@ -2,20 +2,25 @@
 
 import { useEffect, useState } from 'react';
 import {
-  DynamicWidgets,
   useClearRefinements,
   useCurrentRefinements,
   useHierarchicalMenu,
+  useInstantSearch,
   useRange,
   useRefinementList,
 } from 'react-instantsearch';
 import {
   ATTRIBUTE_LABELS,
+  CARAT_FILTER,
   CATEGORY_ATTRIBUTES,
-  METAL_SWATCHES,
-  RANGE_FILTERS,
+  FACET_ORDER,
+  METAL_COLOURS,
+  PRICE_FILTER,
   REFINEMENT_FILTERS,
+  VALUE_LABELS,
 } from '@/lib/plp-config';
+
+const FILTERS_BY_ATTRIBUTE = Object.fromEntries(REFINEMENT_FILTERS.map((f) => [f.attribute, f]));
 
 function Panel({ title, activeCount = 0, children }) {
   const [open, setOpen] = useState(true);
@@ -64,9 +69,10 @@ function CategoryPanel() {
 }
 
 // No sortBy: value order comes from the index's facetOrdering (dynamic facets)
-function RefinementPanel({ attribute, title, swatch, labels = {} }) {
+function RefinementPanel({ attribute, title, swatch, labels = {}, transformItems }) {
   const { items, refine, canToggleShowMore, isShowingMore, toggleShowMore } = useRefinementList({
     attribute,
+    transformItems,
     limit: 6,
     showMore: true,
     showMoreLimit: 30,
@@ -80,7 +86,7 @@ function RefinementPanel({ attribute, title, swatch, labels = {} }) {
           <li key={item.value}>
             <label className="option">
               <input type="checkbox" checked={item.isRefined} onChange={() => refine(item.value)} />
-              {swatch && <span className="swatch" style={{ background: METAL_SWATCHES[item.label] ?? '#ccc' }} />}
+              {swatch && <span className="swatch" style={{ background: METAL_COLOURS[item.value]?.swatch ?? '#ccc' }} />}
               <span className="option-label">{labels[item.label] ?? item.label}</span>
               <span className="option-count">{item.count}</span>
             </label>
@@ -137,7 +143,7 @@ function chipLabel(attribute, refinement) {
   const name = ATTRIBUTE_LABELS[attribute] ?? attribute;
   if (refinement.type === 'numeric') return `${name} ${refinement.operator} ${refinement.value}`;
   if (refinement.type === 'hierarchical') return refinement.label.split(' > ').pop();
-  return refinement.label === 'Female' ? 'Women' : refinement.label === 'Male' ? 'Men' : refinement.label;
+  return VALUE_LABELS[attribute]?.[refinement.label] ?? refinement.label;
 }
 
 function ActiveFilters() {
@@ -172,20 +178,67 @@ function ActiveFilters() {
   );
 }
 
+// Carat: products whose carat range overlaps the input (caratMax >= min, caratMin <= max)
+function CaratPanel({ title, suffix, step, minAttribute, maxAttribute }) {
+  const lower = useRange({ attribute: minAttribute });
+  const upper = useRange({ attribute: maxAttribute });
+  const min = Number.isFinite(lower.start[0]) ? lower.start[0] : '';
+  const max = Number.isFinite(upper.start[1]) ? upper.start[1] : '';
+  const [values, setValues] = useState({ min, max });
+  useEffect(() => setValues({ min, max }), [min, max]);
+  if (!lower.canRefine && !upper.canRefine) return null;
+
+  const apply = (e) => {
+    e.preventDefault();
+    lower.refine([values.min === '' ? undefined : Number(values.min), undefined]);
+    upper.refine([undefined, values.max === '' ? undefined : Number(values.max)]);
+  };
+  const placeholders = { min: upper.range.min, max: lower.range.max };
+
+  return (
+    <Panel title={title} activeCount={min !== '' || max !== '' ? 1 : 0}>
+      <form className="range-form" onSubmit={apply}>
+        {['min', 'max'].map((key) => (
+          <label key={key} className="range-input">
+            <input
+              type="number"
+              step={step}
+              min={0}
+              placeholder={String(placeholders[key] ?? '')}
+              value={values[key]}
+              onChange={(e) => setValues({ ...values, [key]: e.target.value })}
+              aria-label={`${title} ${key}`}
+            />
+            <span>{suffix}</span>
+          </label>
+        ))}
+        <button type="submit" className="range-apply">Go</button>
+      </form>
+    </Panel>
+  );
+}
+
+// Which facets show, and in what order: the index's own order (Facet display in the dashboard) if it
+// has one, otherwise FACET_ORDER for the selected top-level category
+function FacetPanels() {
+  const { indexUiState, results } = useInstantSearch();
+  const category = indexUiState.hierarchicalMenu?.['categories.lvl0']?.[0]?.split(' > ')[0];
+  const indexOrder = results?.renderingContent?.facetOrdering?.facets?.order;
+  const order = indexOrder?.length ? indexOrder : FACET_ORDER[category] ?? FACET_ORDER.default;
+
+  return order
+    .filter((attribute) => FILTERS_BY_ATTRIBUTE[attribute])
+    .map((attribute) => <RefinementPanel key={attribute} {...FILTERS_BY_ATTRIBUTE[attribute]} />);
+}
+
 export default function Filters() {
   return (
     <aside className="filters">
       <ActiveFilters />
       <CategoryPanel />
-      {/* Algolia decides which of these render and in what order (index settings / category rules) */}
-      <DynamicWidgets facets={['*']}>
-        {REFINEMENT_FILTERS.map((f) => (
-          <RefinementPanel key={f.attribute} {...f} />
-        ))}
-      </DynamicWidgets>
-      {RANGE_FILTERS.map((f) => (
-        <RangePanel key={f.attribute} {...f} />
-      ))}
+      <FacetPanels />
+      <RangePanel {...PRICE_FILTER} />
+      <CaratPanel {...CARAT_FILTER} />
     </aside>
   );
 }

@@ -2,3 +2,4 @@
 node_modules/
 dist/
 .next/
+ALGOLIA_HANDOFF.md

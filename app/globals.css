@@ -116,6 +116,8 @@ button { font: inherit; cursor: pointer; }
 .card-list-price { display: block; color: var(--muted); font-size: 12px; }
 .swatch.is-current { outline: 1.5px solid var(--brand); outline-offset: 2px; }
 .card-swatches { list-style: none; display: flex; gap: 10px; padding: 0; margin: 12px 0 0; }
+.swatch-button { padding: 0; cursor: pointer; }
+.card-placeholder { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
 
 .pagination { margin: 32px 0; }
 .pagination-list { list-style: none; display: flex; justify-content: center; gap: 6px; padding: 0; }
