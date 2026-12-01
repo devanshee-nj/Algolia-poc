@@ -1,5 +1,5 @@
 // Only the search-only key is exposed to the browser; write/admin keys stay server-side.
-// The page reads the PIM product index ("My First Application" > ALLPRODUCTS_PIM_INDEX), read-only.
+// The page reads the PIM product index ("My First Application" > ALLPRODUCTS_PIM_INDEX_V2), read-only.
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   env: {

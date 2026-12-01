@@ -14,7 +14,7 @@ import {
 } from 'react-instantsearch';
 import Filters from './components/Filters';
 import ProductCard from './components/ProductCard';
-import { BASE_FILTERS, INDEX_NAME, SORT_OPTIONS } from '@/lib/plp-config';
+import { INDEX_NAME, SORT_OPTIONS } from '@/lib/plp-config';
 import { parseQuery } from '@/lib/query-parser';
 
 const searchClient = algoliasearch(
@@ -22,9 +22,9 @@ const searchClient = algoliasearch(
   process.env.NEXT_PUBLIC_ALGOLIA_SEARCH_API_KEY
 );
 
-// One card per product. Unpriced products are left out.
+// One card per design group (distinct on designGroupId is set on the index)
 function SearchConfig() {
-  return <Configure hitsPerPage={24} filters={BASE_FILTERS} />;
+  return <Configure hitsPerPage={24} />;
 }
 
 // Adds the values understood from a search to the ones already selected
@@ -82,7 +82,7 @@ function ResultSummary() {
   const { nbHits, processingTimeMS } = useStats();
   return (
     <p className="result-count">
-      {nbHits.toLocaleString('en-GB')} products found <span className="muted">({processingTimeMS} ms)</span>
+      {nbHits.toLocaleString('en-GB')} designs found <span className="muted">({processingTimeMS} ms)</span>
     </p>
   );
 }

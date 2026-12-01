@@ -14,9 +14,9 @@ import {
   CARAT_FILTER,
   CATEGORY_ATTRIBUTES,
   FACET_ORDER,
-  METAL_COLOURS,
   PRICE_FILTER,
   REFINEMENT_FILTERS,
+  SHOW_FACET_COUNTS,
   VALUE_LABELS,
 } from '@/lib/plp-config';
 
@@ -49,7 +49,7 @@ function CategoryList({ items, refine, depth = 0 }) {
             onClick={() => refine(item.value)}
           >
             <span className="option-label">{item.label}</span>
-            <span className="option-count">{item.count}</span>
+            {SHOW_FACET_COUNTS && <span className="option-count">{item.count}</span>}
           </button>
           {item.data && <CategoryList items={item.data} refine={refine} depth={depth + 1} />}
         </li>
@@ -68,31 +68,56 @@ function CategoryPanel() {
   );
 }
 
-// No sortBy: value order comes from the index's facetOrdering (dynamic facets)
-function RefinementPanel({ attribute, title, swatch, labels = {}, transformItems }) {
+function OptionList({ items, refine, swatches, labels }) {
+  return (
+    <ul className="option-list">
+      {items.map((item) => (
+        <li key={item.value}>
+          <label className="option">
+            <input type="checkbox" checked={item.isRefined} onChange={() => refine(item.value)} />
+            {swatches && <span className="swatch" style={{ background: swatches[item.value] ?? '#ccc' }} />}
+            <span className="option-label">{labels[item.label] ?? item.label}</span>
+            {SHOW_FACET_COUNTS && item.count != null && <span className="option-count">{item.count}</span>}
+          </label>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// Values come from the index's facet counts. sortBy fixes the value order where one is given.
+function RefinementPanel({ attribute, title, swatches, labels = {}, transformItems, sortBy, options }) {
   const { items, refine, canToggleShowMore, isShowingMore, toggleShowMore } = useRefinementList({
     attribute,
     transformItems,
+    ...(sortBy && { sortBy }),
     limit: 6,
     showMore: true,
-    showMoreLimit: 30,
+    showMoreLimit: 40,
   });
+  // Filter-only attributes return no values: list the given options instead
+  const { indexUiState } = useInstantSearch();
+  const [showAll, setShowAll] = useState(false);
+  if (options) {
+    const selected = indexUiState.refinementList?.[attribute] ?? [];
+    const all = options.map((value) => ({ value, label: value, isRefined: selected.includes(value) }));
+    const shown = showAll ? all : all.slice(0, 6);
+    return (
+      <Panel title={title} activeCount={selected.length}>
+        <OptionList items={shown} refine={refine} labels={labels} />
+        {all.length > 6 && (
+          <button type="button" className="link-button" onClick={() => setShowAll(!showAll)}>
+            {showAll ? 'View Less' : 'View More'}
+          </button>
+        )}
+      </Panel>
+    );
+  }
   if (!items.length) return null;
 
   return (
     <Panel title={title} activeCount={items.filter((i) => i.isRefined).length}>
-      <ul className="option-list">
-        {items.map((item) => (
-          <li key={item.value}>
-            <label className="option">
-              <input type="checkbox" checked={item.isRefined} onChange={() => refine(item.value)} />
-              {swatch && <span className="swatch" style={{ background: METAL_COLOURS[item.value]?.swatch ?? '#ccc' }} />}
-              <span className="option-label">{labels[item.label] ?? item.label}</span>
-              <span className="option-count">{item.count}</span>
-            </label>
-          </li>
-        ))}
-      </ul>
+      <OptionList items={items} refine={refine} swatches={swatches} labels={labels} />
       {canToggleShowMore && (
         <button type="button" className="link-button" onClick={toggleShowMore}>
           {isShowingMore ? 'View Less' : 'View More'}
