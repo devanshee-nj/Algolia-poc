@@ -14,6 +14,28 @@ function caratRange(hit) {
   return `${round(min)}–${round(max)} ct`;
 }
 
+const time = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+// Prices come from the pricing API (via /api/search); the tooltip shows what was used
+function LivePriceNote({ hit }) {
+  const { goldDate, stoneWindow, sku, carat } = hit.livePrice;
+  const indexed = hit.indexedPrice?.sale;
+  const title = [
+    `SKU priced: ${sku}`,
+    carat != null && `Carat: ${carat.toFixed(2)} ct`,
+    `Gold rate: ${goldDate}`,
+    `Stone rate: ${time(stoneWindow.from)}–${time(stoneWindow.to)}`,
+    indexed != null && `Price in Algolia index: ${formatPrice(indexed, hit.price?.currency)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return (
+    <span className="card-live" title={title}>
+      ● Live price
+    </span>
+  );
+}
+
 // One card per design group. `hit` is the variant Algolia picked for it: the best match for the
 // selected filters (metal, shape, stone, price…), so its price and image are the ones that match.
 export default function ProductCard({ hit }) {
@@ -61,6 +83,7 @@ export default function ProductCard({ hit }) {
             {previewKey ? '' : 'From '}
             <strong>{formatPrice(price.sale, hit.price?.currency)}</strong>
             {price.shown > price.sale && <s className="card-list-price">{formatPrice(price.shown, hit.price?.currency)}</s>}
+            {hit.livePrice && <LivePriceNote hit={hit} />}
           </div>
         )}
       </div>

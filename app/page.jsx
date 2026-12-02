@@ -1,7 +1,6 @@
 'use client';
 
-import { useState } from 'react';
-import { liteClient as algoliasearch } from 'algoliasearch/lite';
+import { useMemo, useState } from 'react';
 import {
   Configure,
   Hits,
@@ -17,14 +16,38 @@ import ProductCard from './components/ProductCard';
 import { INDEX_NAME, SORT_OPTIONS } from '@/lib/plp-config';
 import { parseQuery } from '@/lib/query-parser';
 
-const searchClient = algoliasearch(
-  process.env.NEXT_PUBLIC_ALGOLIA_APP_ID,
-  process.env.NEXT_PUBLIC_ALGOLIA_SEARCH_API_KEY
-);
+// Demo: "?priceAt=2026-12-01T15:00:00Z" previews prices for another gold day / stone window
+const priceAt = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('priceAt') : null;
 
-// One card per design group (distinct on designGroupId is set on the index)
+// Searches go through our own API route, which asks Algolia and then puts live prices into the hits
+// (app/api/search/route.js). The browser never calls Algolia or the pricing service directly.
+const searchClient = {
+  async search(requests) {
+    const res = await fetch('/api/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requests, priceAt }),
+    });
+    if (!res.ok) throw new Error(`Search failed (${res.status})`);
+    return res.json();
+  },
+};
+
+// One card per design group (distinct on designGroupId is set on the index).
+// While typing (before Enter), words like "white gold" or "oval" are sent as optionalFilters: they don't
+// remove results, but they rank the matching variant first, so the card shows the white gold / oval version.
+// Without this every variant matches the text equally (descriptions list all metals) and the card shows any of them.
 function SearchConfig() {
-  return <Configure hitsPerPage={24} />;
+  const { indexUiState } = useInstantSearch();
+  const query = indexUiState.query ?? '';
+  const optionalFilters = useMemo(
+    () =>
+      Object.entries(parseQuery(query).refinementList).flatMap(([attribute, values]) =>
+        values.map((value) => `${attribute}:${value}`)
+      ),
+    [query]
+  );
+  return <Configure hitsPerPage={24} optionalFilters={optionalFilters} />;
 }
 
 // Adds the values understood from a search to the ones already selected
@@ -56,6 +79,7 @@ function SmartSearchBox() {
       page: 1,
       range: { ...state.range, ...parsed.range },
       refinementList: mergeRefinements(state.refinementList, parsed.refinementList),
+      ...(parsed.carat.length && { carat: [...new Set([...(state.carat ?? []), ...parsed.carat])] }),
     }));
   };
 

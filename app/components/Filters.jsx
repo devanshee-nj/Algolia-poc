@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import {
   useClearRefinements,
+  useConnector,
   useCurrentRefinements,
   useHierarchicalMenu,
   useInstantSearch,
@@ -11,14 +12,15 @@ import {
 } from 'react-instantsearch';
 import {
   ATTRIBUTE_LABELS,
-  CARAT_FILTER,
   CATEGORY_ATTRIBUTES,
   FACET_ORDER,
   PRICE_FILTER,
   REFINEMENT_FILTERS,
   SHOW_FACET_COUNTS,
   VALUE_LABELS,
+  formatPrice,
 } from '@/lib/plp-config';
+import { connectCaratList, formatCarat } from '@/lib/carat-filter';
 
 const FILTERS_BY_ATTRIBUTE = Object.fromEntries(REFINEMENT_FILTERS.map((f) => [f.attribute, f]));
 
@@ -127,8 +129,10 @@ function RefinementPanel({ attribute, title, swatches, labels = {}, transformIte
   );
 }
 
-function RangePanel({ attribute, title, prefix = '', suffix = '', step }) {
-  const { start, range, canRefine, refine } = useRange({ attribute });
+// liveRange (Price only): lowest fromPrice / highest toPrice of all matching designs' SKUs, from the pricing API
+function RangePanel({ attribute, title, prefix = '', suffix = '', step, liveRange }) {
+  const { start, range: indexRange, canRefine, refine } = useRange({ attribute });
+  const range = liveRange ? { min: liveRange.from, max: liveRange.to } : indexRange;
   const [min, max] = [Number.isFinite(start[0]) ? start[0] : '', Number.isFinite(start[1]) ? start[1] : ''];
   const [values, setValues] = useState({ min, max });
   useEffect(() => setValues({ min, max }), [min, max]);
@@ -141,6 +145,18 @@ function RangePanel({ attribute, title, prefix = '', suffix = '', step }) {
 
   return (
     <Panel title={title} activeCount={min !== '' || max !== '' ? 1 : 0}>
+      {liveRange && (
+        <p
+          className="range-live"
+          title={`Lowest fromPrice and highest toPrice (largest carat, highest karat) across ${liveRange.designs} matching designs, ${liveRange.skus} SKUs priced\n(pricing API: gold ${liveRange.goldDate}, stones from ${new Date(liveRange.stoneWindow.from).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })})`}
+        >
+          {formatPrice(liveRange.from)} – {formatPrice(liveRange.to)}
+          <span className="muted">
+            {' '}
+            · {liveRange.designs.toLocaleString('en-GB')} designs{liveRange.partial ? ' (first 1,000)' : ''} · live
+          </span>
+        </p>
+      )}
       <form className="range-form" onSubmit={apply}>
         {['min', 'max'].map((key) => (
           <label key={key} className="range-input">
@@ -148,8 +164,7 @@ function RangePanel({ attribute, title, prefix = '', suffix = '', step }) {
             <input
               type="number"
               step={step}
-              min={range.min}
-              max={range.max}
+              min={0}
               placeholder={String(key === 'min' ? range.min : range.max)}
               value={values[key]}
               onChange={(e) => setValues({ ...values, [key]: e.target.value })}
@@ -173,10 +188,32 @@ function chipLabel(attribute, refinement) {
 
 function ActiveFilters() {
   const { items, refine } = useCurrentRefinements();
-  const { refine: clearAll, canRefine } = useClearRefinements();
-  const chips = items.flatMap((item) =>
-    item.refinements.map((r) => ({ ...r, key: `${item.attribute}-${r.label}-${r.operator ?? ''}`, text: chipLabel(item.attribute, r) }))
-  );
+  const { refine: clearRefinements, canRefine: hasRefinements } = useClearRefinements();
+  // Carat isn't a standard refinement (it's a `filters` string), so its chips and clearing are handled here
+  const { indexUiState, setIndexUiState } = useInstantSearch();
+  const carats = indexUiState.carat ?? [];
+  const setCarats = (values) =>
+    setIndexUiState(({ carat, ...state }) => ({ ...state, page: 1, ...(values.length && { carat: values }) }));
+
+  const chips = [
+    ...items.flatMap((item) =>
+      item.refinements.map((r) => ({
+        key: `${item.attribute}-${r.label}-${r.operator ?? ''}`,
+        text: chipLabel(item.attribute, r),
+        remove: () => refine(r),
+      }))
+    ),
+    ...carats.map((value) => ({
+      key: `carat-${value}`,
+      text: `${formatCarat(value)} ct`,
+      remove: () => setCarats(carats.filter((v) => v !== value)),
+    })),
+  ];
+  const canRefine = hasRefinements || carats.length > 0;
+  const clearAll = () => {
+    clearRefinements();
+    setCarats([]);
+  };
 
   return (
     <>
@@ -193,7 +230,7 @@ function ActiveFilters() {
       {chips.length > 0 && (
         <div className="chips">
           {chips.map((chip) => (
-            <button type="button" key={chip.key} className="chip" onClick={() => refine(chip)}>
+            <button type="button" key={chip.key} className="chip" onClick={chip.remove}>
               {chip.text} <span aria-hidden>×</span>
             </button>
           ))}
@@ -203,42 +240,30 @@ function ActiveFilters() {
   );
 }
 
-// Carat: products whose carat range overlaps the input (caratMax >= min, caratMin <= max)
-function CaratPanel({ title, suffix, step, minAttribute, maxAttribute }) {
-  const lower = useRange({ attribute: minAttribute });
-  const upper = useRange({ attribute: maxAttribute });
-  const min = Number.isFinite(lower.start[0]) ? lower.start[0] : '';
-  const max = Number.isFinite(upper.start[1]) ? upper.start[1] : '';
-  const [values, setValues] = useState({ min, max });
-  useEffect(() => setValues({ min, max }), [min, max]);
-  if (!lower.canRefine && !upper.canRefine) return null;
-
-  const apply = (e) => {
-    e.preventDefault();
-    lower.refine([values.min === '' ? undefined : Number(values.min), undefined]);
-    upper.refine([undefined, values.max === '' ? undefined : Number(values.max)]);
-  };
-  const placeholders = { min: upper.range.min, max: lower.range.max };
+// Carat checklist (0.20, 0.30 … 3.00), like the production site. See lib/carat-filter.js.
+// No counts: the index has a carat range per product, not one value to count.
+function CaratPanel() {
+  const { options = [], selected = [], refine } = useConnector(connectCaratList, {});
+  const [showAll, setShowAll] = useState(false);
+  const shown = showAll ? options : options.slice(0, 6);
 
   return (
-    <Panel title={title} activeCount={min !== '' || max !== '' ? 1 : 0}>
-      <form className="range-form" onSubmit={apply}>
-        {['min', 'max'].map((key) => (
-          <label key={key} className="range-input">
-            <input
-              type="number"
-              step={step}
-              min={0}
-              placeholder={String(placeholders[key] ?? '')}
-              value={values[key]}
-              onChange={(e) => setValues({ ...values, [key]: e.target.value })}
-              aria-label={`${title} ${key}`}
-            />
-            <span>{suffix}</span>
-          </label>
+    <Panel title="Carat" activeCount={selected.length}>
+      <ul className="option-list">
+        {shown.map((o) => (
+          <li key={o.code}>
+            <label className="option" title={o.code}>
+              <input type="checkbox" checked={o.isRefined} onChange={() => refine(o.value)} />
+              <span className="option-label">{formatCarat(o.value)}</span>
+            </label>
+          </li>
         ))}
-        <button type="submit" className="range-apply">Go</button>
-      </form>
+      </ul>
+      {options.length > 6 && (
+        <button type="button" className="link-button" onClick={() => setShowAll(!showAll)}>
+          {showAll ? 'View Less' : 'View More'}
+        </button>
+      )}
     </Panel>
   );
 }
@@ -256,14 +281,21 @@ function FacetPanels() {
     .map((attribute) => <RefinementPanel key={attribute} {...FILTERS_BY_ATTRIBUTE[attribute]} />);
 }
 
+// Live price range added to the response by /api/search (results.userData)
+function PricePanel() {
+  const { results } = useInstantSearch();
+  const liveRange = results?.userData?.find((d) => d.livePriceRange)?.livePriceRange;
+  return <RangePanel {...PRICE_FILTER} liveRange={liveRange} />;
+}
+
 export default function Filters() {
   return (
     <aside className="filters">
       <ActiveFilters />
       <CategoryPanel />
       <FacetPanels />
-      <RangePanel {...PRICE_FILTER} />
-      <CaratPanel {...CARAT_FILTER} />
+      <PricePanel />
+      <CaratPanel />
     </aside>
   );
 }

@@ -14,8 +14,8 @@ ALLPRODUCTS_PIM_INDEX_V2 ◀──(search-only key)── Next.js PLP page
                                                   query understanding       (lib/query-parser.js)
 ```
 
-- The page queries Algolia directly from the browser with the **search-only** key. Algolia does
-  search, filtering, ranking, distinct and pagination.
+- The page queries Algolia through its own `/api/search` route (search-only key, server-side), which also adds
+  live prices (see "Live pricing" below). Algolia does search, filtering, ranking, distinct and pagination.
 - **Nothing is configured in Algolia from this repo.** The index's own settings are used as-is, so the
   parts the index doesn't provide (facet order per category, query understanding) live in the frontend.
 
@@ -40,6 +40,49 @@ variant is returned (ranking `asc(price.from.sale)`), so the card's "From £x" i
 | `categories.lvl0/1/2` | Category tree |
 | `jewelleryType`, `settingType`, `profile`, `bandWidthMm`, `depthMm`, `lengths`, `price.badges` | More facets |
 
+## Live pricing (POC, mock pricing API)
+
+Gold prices change daily and stone prices every 3 hours, so the prices in the index go stale.
+The page doesn't call Algolia directly any more: it goes through a small proxy that adds live prices.
+
+Pricing is **by SKU**: every Algolia record carries its SKU per metal colour (`skuByMetal`, e.g.
+`CLRN00640v1.0_MS00MT1400MFCT00ST0900SF00CF`), and that SKU is what the pricing API is asked for.
+
+```
+Storefront ──▶ /api/search ──1──▶ Algolia: page query (24 cards) + SKUs of all matching designs (≤ 1,000)
+                    │
+                    ├──2──▶ SKUs taken from the records (skuByMetal)
+                    ├──3──▶ pricing API  POST { skus, carats } → per SKU { from, to } live list price
+                    └──4──▶ merge: card prices replaced + Price filter range → one response to the storefront
+```
+
+| File | Role |
+|---|---|
+| `app/api/search/route.js` | Proxy: runs the search on Algolia (server-side key), takes the SKUs from the records, prices them, writes live prices into the hits and the Price filter range. Falls back to indexed prices if pricing fails |
+| `app/api/pricing/route.js` | **Mock** external pricing API (`POST { skus, carats?, at? }`), ~120 ms latency. Set `PRICING_API_URL` to use a real one |
+| `lib/mock-pricing.js` | Mock service: price book (the index's SKUs and list prices, loaded once, read-only), gold factor per day (±3%), stone factor per 3-hour window (±5%), carat and karat upgrades |
+| `lib/sku.js` | SKU helpers (`skuFor(record, metal)`, `parseSku`) |
+| `app/page.jsx` | Custom `searchClient` that calls `/api/search`. The Algolia keys are not exposed to the browser |
+
+- **Card price:** the SKU of the card's own metal colour (and the other colours' SKUs for the swatch preview), at
+  today's rates. Discounts (`offPct`) stay on the Algolia record; the pricing API returns list prices.
+- **Price filter range (fromPrice – toPrice):** the proxy also asks Algolia for the SKU of every matching design
+  (one extra light query, up to 1,000 designs). Per SKU the API returns `from` (that SKU, i.e. the design's
+  cheapest options, or the smallest ticked carat) and `to` (the dearest: largest carat, highest karat). The Price
+  panel shows the lowest `from` and highest `to` across all matching designs (`results[0].userData.livePriceRange`).
+  Without filters the filter's minimum equals the cheapest card.
+- **CT codes are per design, not global:** `CT00` is 0.20 ct on one design and 0.50 / 0.80 ct on others, and gemstone
+  pendants use CT12–CT20 with no carat values. So the proxy never builds SKUs by swapping codes; it sends the
+  record's SKU plus the ticked carats, and the pricing service (which knows each design's options) prices them.
+- The card shows "● Live price". Its tooltip gives the SKU priced, the carat, the gold date, the stone window and
+  the price in the index.
+- First search after a server start takes ~5 s longer: the mock loads its price book (17.5k records).
+- `?priceAt=2026-12-01T13:00:00Z` on the page URL previews another time window (demo only).
+- **Limit:** filtering, sorting and the price range still use the **indexed** price, so a card can show a live price just
+  outside the selected range. In production, a scheduled job (daily for gold, every 3 h for stones) would push the new
+  prices into Algolia with `partialUpdateObjects` (price fields only, 17k records). Then the index and the live price
+  stay within one window of each other. The proxy covers the gap in between.
+
 ## Features
 
 - **Natural-language search** (on Enter, `lib/query-parser.js`)
@@ -52,7 +95,10 @@ variant is returned (ranking `asc(price.from.sale)`), so the card's "From £x" i
 - **Dynamic faceting**: which filters show and in what order depends on the selected category
   (`FACET_ORDER` in `lib/plp-config.js`, e.g. Wedding Rings → Metal, Karat, Band Profile, Band Width…).
   If the index gets a Facet display order in the Algolia dashboard, that order is used instead.
-- Category tree (3 levels), price and carat ranges, filter chips, clear all, URL state
+- **Carat checklist** like the production site: 0.20, 0.30 … 3.00 (SKU codes CT00–CT14, `lib/carat-filter.js`).
+  The index has a carat range per product, so ticking 0.50 shows products whose `caratMin`–`caratMax` includes
+  0.5 ct; ticking several shows products that offer any of them. "1 carat" in the search box ticks 1.00.
+- Category tree (3 levels), price range, filter chips, clear all, URL state
 - Card: the variant matching the filters (price + image), swatches that preview other metals' price and image
 
 ## Tech stack
